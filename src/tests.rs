@@ -309,3 +309,87 @@ fn compare_solution_with_baseline() {
         100.0 * (baseline - candidate) / baseline
     );
 }
+
+// Regression tests for Solution scheduling and capacity behavior.
+#[test]
+fn policy_pop_skips_non_fitting_head_of_line_task() {
+    let mut policy = Solution::default();
+    policy.push(WaitingTask {
+        task: Task {
+            id: 1,
+            kind: TaskKind::Cpu,
+            duration_ms: 50,
+            cpu_cost: 90,
+        },
+        arrived_at: Duration::from_millis(0),
+    });
+    policy.push(WaitingTask {
+        task: Task {
+            id: 2,
+            kind: TaskKind::Io,
+            duration_ms: 15,
+            cpu_cost: 20,
+        },
+        arrived_at: Duration::from_millis(5),
+    });
+
+    let popped = policy
+        .pop(
+            Capacity {
+                slots: 4,
+                budget: 30,
+            },
+            Duration::from_millis(10),
+        )
+        .expect("smaller fitting task should be popped");
+    assert_eq!(popped.task.id, 2);
+    assert_eq!(policy.len(), 1);
+}
+
+#[test]
+fn policy_pop_prioritizes_aged_fitting_task() {
+    let mut policy = Solution::default();
+    policy.push(WaitingTask {
+        task: Task {
+            id: 1,
+            kind: TaskKind::Cpu,
+            duration_ms: 80,
+            cpu_cost: 40,
+        },
+        arrived_at: Duration::from_millis(0),
+    });
+    policy.push(WaitingTask {
+        task: Task {
+            id: 2,
+            kind: TaskKind::Io,
+            duration_ms: 10,
+            cpu_cost: 20,
+        },
+        arrived_at: Duration::from_millis(290),
+    });
+
+    let popped = policy
+        .pop(
+            Capacity {
+                slots: 4,
+                budget: 50,
+            },
+            Duration::from_millis(300),
+        )
+        .expect("aged fitting task should be popped");
+    assert_eq!(popped.task.id, 1);
+}
+
+#[test]
+fn delayed_arrivals_do_not_shut_down_early() {
+    let arrival_times = vec![
+        Duration::ZERO,
+        Duration::from_millis(120),
+        Duration::from_millis(240),
+    ];
+    let result = run_tasks_at(tasks(3, 25), arrival_times);
+    assert_eq!(result.counters.arrived, 3);
+    assert_eq!(result.counters.completed, 3);
+    assert_eq!(result.counters.workers_reserved, 0);
+    assert_eq!(result.counters.cpu_reserved, 0);
+}
